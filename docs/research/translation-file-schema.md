@@ -23,7 +23,10 @@ The installer copies the first suitable project-root JSON file to
 `translations/zh.json` and stops searching. It still requires a nonempty
 dictionary. Every value must be a string, the same value rule as the loader.
 A mixed candidate such as `{"Level":"等級","version":1}` is skipped and the
-search continues.
+search continues. `json.load` otherwise accepts `NaN`, `Infinity`, and
+`-Infinity`, including when a later duplicate key would leave only a string.
+Those tokens are rejected and the search continues, because `JSON.parse`
+rejects the original bytes. Ordinary duplicate keys still keep the last value.
 
 Regression: ten invalid shapes failed the new checks on the unchanged base;
 two valid controls passed. After the fix all twelve pass, checking both callback

@@ -1,4 +1,8 @@
-"""Pytest tests for install_plugin.py"""
+"""Pytest tests for install_plugin.py.
+
+The TextManager checks load DynamicTranslation.js with Node.js.
+Node.js must be on PATH to run this file.
+"""
 
 import json
 import os
@@ -40,13 +44,34 @@ def _make_plugins_js(tmp_path, plugins_list=None):
 
 _TEXT_MANAGER_BASIC_JS = r"""
 const fs = require('fs');
+const path = require('path');
 global.window = global;
 global.XMLHttpRequest = class XMLHttpRequest {
-    open() {}
+    open(method, url) {
+        this.method = method;
+        this.url = url;
+        if (process.env.REWRITE_URL) {
+            this.url = process.env.REWRITE_URL;
+        }
+    }
     overrideMimeType() {}
     send() {
+        const wwwDir = path.resolve(process.env.WWW_DIR);
+        const requested = path.resolve(wwwDir, this.url);
+        const relative = path.relative(wwwDir, requested);
+        const inside = relative === '' || (
+            !relative.startsWith('..' + path.sep) &&
+            relative !== '..' &&
+            !path.isAbsolute(relative)
+        );
+        if (!inside || !fs.existsSync(requested) || !fs.statSync(requested).isFile()) {
+            this.status = 404;
+            this.responseText = '';
+            if (this.onload) this.onload();
+            return;
+        }
         this.status = 200;
-        this.responseText = fs.readFileSync(process.env.INSTALLED_ZH, 'utf8');
+        this.responseText = fs.readFileSync(requested, 'utf8');
         if (this.onload) this.onload();
     }
 };
@@ -93,13 +118,21 @@ fs.writeFileSync(process.env.RESULT_PATH, TextManager.basic(0), 'utf8');
 """
 
 
-def _text_manager_basic(installed_path):
-    """Load the installed dictionary with the plugin and read TextManager.basic(0)."""
-    result_path = Path(installed_path).parent / "text-manager-basic.txt"
+def _text_manager_basic(installed_path, request_url=None):
+    """Load the dictionary the plugin requests and read TextManager.basic(0).
+
+    The mock resolves that URL under the project www directory. A missing
+    file is a 404. Node.js must be on PATH.
+    """
+    installed_path = Path(installed_path)
+    result_path = installed_path.parent / "text-manager-basic.txt"
     env = os.environ.copy()
-    env["INSTALLED_ZH"] = str(installed_path)
+    env["WWW_DIR"] = str(installed_path.parent.parent)
     env["PLUGIN_PATH"] = str(PROJECT_ROOT / "DynamicTranslation.js")
     env["RESULT_PATH"] = str(result_path)
+    env.pop("REWRITE_URL", None)
+    if request_url is not None:
+        env["REWRITE_URL"] = request_url
     completed = subprocess.run(
         ["node", "-e", _TEXT_MANAGER_BASIC_JS],
         capture_output=True,
@@ -383,6 +416,61 @@ class TestInstallTranslation:
         assert "Installed valid.json to translations/zh.json" in output
         assert "Installed mixed.json" not in output
 
+    @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+    def test_skips_nonstandard_number_listed_before_valid_file(self, tmp_path, capsys, constant):
+        """NaN and Infinity decode as values in Python and are rejected by JSON.parse."""
+        _make_rpg_project(tmp_path)
+        (tmp_path / "nan.json").write_text(
+            '{"Level":%s,"Level":"Rank"}' % constant, encoding="utf-8"
+        )
+        valid = {"Level": "等級"}
+        valid_path = tmp_path / "valid.json"
+        valid_path.write_text(json.dumps(valid, ensure_ascii=False), encoding="utf-8")
+
+        from install_plugin import install_translation
+
+        real_listdir = os.listdir
+
+        def listdir(path):
+            names = real_listdir(path)
+            if Path(path).resolve() == tmp_path.resolve():
+                first = [name for name in ("nan.json", "valid.json") if name in names]
+                return first + [name for name in names if name not in first]
+            return names
+
+        with patch("install_plugin.os.listdir", side_effect=listdir):
+            installed = install_translation(str(tmp_path), str(tmp_path / "www"))
+
+        assert installed is True
+        dest = tmp_path / "www" / "translations" / "zh.json"
+        assert dest.read_bytes() == valid_path.read_bytes()
+        assert _text_manager_basic(dest) == "等級"
+        output = capsys.readouterr().out
+        assert "Installed valid.json to translations/zh.json" in output
+        assert "Installed nan.json" not in output
+
+    def test_duplicate_string_keys_keep_last_value(self, tmp_path):
+        """Both parsers keep the last duplicate key; that file remains installable."""
+        content = '{"Level":"Old","Level":"等級"}'
+        result = _install_translation_from_file(tmp_path, content, "dup.json")
+        assert result is True
+        dest = tmp_path / "www" / "translations" / "zh.json"
+        assert dest.read_text(encoding="utf-8") == content
+        assert _text_manager_basic(dest) == "等級"
+
+    def test_missing_translation_url_is_not_served(self, tmp_path):
+        """A rewritten request for a missing file must not read the installed dictionary."""
+        _make_rpg_project(tmp_path)
+        dest = tmp_path / "www" / "translations" / "zh.json"
+        dest.parent.mkdir(parents=True)
+        dest.write_text(
+            json.dumps({"Level": "等級"}, ensure_ascii=False), encoding="utf-8"
+        )
+        assert (
+            _text_manager_basic(dest, request_url="translations/missing/zh.json")
+            == "Level"
+        )
+
     def test_creates_translations_dir_if_missing(self, tmp_path):
         _install_translation_from_file(tmp_path, '{"x": "y"}', "tr.json")
         assert (tmp_path / "www" / "translations").exists()
@@ -470,3 +558,17 @@ class TestMain:
         # Should succeed (returncode 0) or fail gracefully, but not with "Invalid target directory"
         assert "Invalid target directory:" not in result.stderr
         assert (unicode_dir / "www" / "js" / "plugins" / "DynamicTranslation.js").exists()
+
+
+def test_python_ci_job_installs_node():
+    """The pytest job must provide Node; installer tests load the plugin with it."""
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    _, python_job = workflow.split("name: Python (pytest)", 1)
+    assert "actions/setup-node@" in python_job
+
+
+def test_readme_documents_node_for_installer_tests():
+    """Local installer tests fail with FileNotFoundError when node is not on PATH."""
+    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "pytest tests/test_install_plugin.py" in readme
+    assert "Node.js 必須在 PATH 上" in readme

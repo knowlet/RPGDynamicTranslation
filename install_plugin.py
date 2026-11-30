@@ -118,6 +118,15 @@ def update_plugins_js(target_dir):
     print("plugins.js updated successfully.")
 
 
+def _reject_nonstandard_json_constant(constant):
+    """Reject NaN and Infinity, which JSON.parse does not accept."""
+    raise json.JSONDecodeError(
+        f"nonstandard JSON constant: {constant}",
+        constant,
+        0,
+    )
+
+
 def _is_translation_dictionary(data):
     """Nonempty object whose every value is a string.
 
@@ -150,7 +159,10 @@ def install_translation(target_dir, www_dir):
         file_path = os.path.join(target_dir, file)
         try:
             with open(file_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+                data = json.load(
+                    f,
+                    parse_constant=_reject_nonstandard_json_constant,
+                )
         except (json.JSONDecodeError, UnicodeDecodeError):
             continue
         except OSError as e:
