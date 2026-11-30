@@ -104,6 +104,12 @@ npm install
 npm test
 ```
 
+安裝腳本測試會用 Node.js 載入 `DynamicTranslation.js`，再檢查 `TextManager.basic`。本機執行 `pytest tests/test_install_plugin.py` 時，Node.js 必須在 PATH 上。CI 的 pytest job 會安裝 Node.js。
+
+```bash
+pytest tests/test_install_plugin.py -v
+```
+
 ### 專案結構
 
 *   `DynamicTranslation.js`: 外掛核心程式碼 (IIFE 格式)。
@@ -116,5 +122,5 @@ npm test
 ### 貢獻方式
 
 歡迎提交 Pull Request 或 Issue。在提交程式碼前，請確保：
-1.  所有測試皆通過 (`npm test`)。
+1.  所有測試皆通過 (`npm test` 與 `pytest tests/test_install_plugin.py`)。
 2.  如有新增功能，請補上相應的測試案例。
