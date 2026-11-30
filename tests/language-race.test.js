@@ -117,26 +117,108 @@ describe('asynchronous language selection', () => {
         expect(tm._refreshAllWindows).toHaveBeenCalledTimes(1);
     });
 
+    test('a throwing callback does not change the result seen by joined callers', () => {
+        const seen = [];
+        const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+        tm.loadLanguage('en', function (success) {
+            seen.push(success);
+            throw new Error('callback failed');
+        });
+        tm.setLanguage('en');
+        expect(pending).toHaveLength(1);
+        expect(() => complete(0, true, { Level: 'English Level' })).not.toThrow();
+        expect(seen).toEqual([true]);
+        expect(logged).toHaveBeenCalled();
+        expect(tm.getCurrentLanguage()).toBe('en');
+        expect(tm.translate('Level')).toBe('English Level');
+        expect(tm._refreshAllWindows).toHaveBeenCalledTimes(1);
+        expect(tm._pendingLanguageLoads.en).toBeUndefined();
+    });
+
+    test('open, send, and abort failures clear the pending load so a retry can start', () => {
+        const results = [];
+        const open = jest.spyOn(XMLHttpRequest.prototype, 'open').mockImplementation(() => {
+            throw new Error('bad url');
+        });
+        tm.loadLanguage('en', (success) => results.push(success));
+        expect(results).toEqual([false]);
+        expect(tm._pendingLanguageLoads.en).toBeUndefined();
+        open.mockRestore();
+
+        XMLHttpRequest.prototype.send.mockImplementationOnce(() => {
+            throw new Error('send failed');
+        });
+        tm.loadLanguage('en', (success) => results.push(success));
+        expect(results).toEqual([false, false]);
+        expect(tm._pendingLanguageLoads.en).toBeUndefined();
+
+        const seen = [];
+        tm.loadLanguage('en', (success) => seen.push(success));
+        tm.loadLanguage('en', (success) => seen.push(success));
+        expect(pending).toHaveLength(1);
+        pending[0].onabort();
+        pending[0].onload();
+        expect(seen).toEqual([false, false]);
+        expect(tm._pendingLanguageLoads.en).toBeUndefined();
+
+        tm.loadLanguage('en', (success) => results.push(success));
+        expect(pending).toHaveLength(2);
+        complete(1, true, { Level: 'English Level' });
+        expect(results).toEqual([false, false, true]);
+        expect(tm._translations.en).toEqual({ Level: 'English Level' });
+    });
+
+    test('a language named constructor joins one in-flight load', () => {
+        const results = [];
+        tm.loadLanguage('constructor', (success) => results.push(success));
+        tm.loadLanguage('constructor', (success) => results.push(success));
+        expect(pending).toHaveLength(1);
+        complete(0, true, { Level: 'built' });
+        expect(results).toEqual([true, true]);
+        expect(tm._translations['constructor']).toEqual({ Level: 'built' });
+        expect(Object.prototype.hasOwnProperty.call(tm._pendingLanguageLoads, 'constructor')).toBe(false);
+    });
+
+    test('a non-strict load callback receives the global object as this', () => {
+        const box = {};
+        global.__loadBox = box;
+        const onLoad = new Function(
+            'success',
+            'global.__loadBox.receiver = this; global.__loadBox.success = success;'
+        );
+        try {
+            tm.loadLanguage('en', onLoad);
+            complete(0, true, { Level: 'English Level' });
+            expect(box.success).toBe(true);
+            expect(box.receiver).toBe(global);
+            expect(box.receiver.ConfigManager).toBe(ConfigManager);
+        } finally {
+            delete global.__loadBox;
+        }
+    });
+
     test('a saved language applied before auto-detect keeps the shared dictionary', () => {
-        const parameters = PluginManager.parameters;
-        const savedSystem = global.$dataSystem;
+        global.resetRpgMakerGlobals();
         PluginManager.parameters = () => ({
             'Default Language': 'zh',
             'Translation Path': 'translations/',
             'Auto Detect Translations': 'true',
             'Translation Mode': 'simple'
         });
+        const system = global.$dataSystem;
         global.$dataSystem = null;
         try {
             global.loadPlugin();
             const manager = window.$translationManager;
             const loadLanguage = jest.spyOn(manager, 'loadLanguage');
             ConfigManager.applyData({ language: 'en' });
-            global.$dataSystem = savedSystem;
-            DataManager.onLoad(savedSystem);
+            const englishLoadsBefore = loadLanguage.mock.calls.filter((call) => call[0] === 'en').length;
+            expect(englishLoadsBefore).toBe(1);
+            global.$dataSystem = system;
+            DataManager.onLoad(system);
+            const englishLoadsDuring = loadLanguage.mock.calls.filter((call) => call[0] === 'en').length;
+            expect(englishLoadsDuring).toBeGreaterThan(englishLoadsBefore);
 
-            const englishLoads = loadLanguage.mock.calls.filter((call) => call[0] === 'en');
-            expect(englishLoads.length).toBeGreaterThan(1);
             const english = pending.filter((xhr) => xhr.url === 'translations/en.json');
             expect(english).toHaveLength(1);
             complete(pending.indexOf(english[0]), true, { Level: 'English Level' });
@@ -147,42 +229,41 @@ describe('asynchronous language selection', () => {
             expect(ConfigManager.makeData().language).toBe('en');
             expect(manager.getCurrentLanguage()).toBe('en');
             expect(manager._isInitialized).toBe(true);
+            expect(manager.getAvailableLanguages()).toContain('en');
             expect(manager.translate('Level')).toBe('English Level');
             const requests = pending.length;
             manager.setLanguage('en');
             expect(pending).toHaveLength(requests);
             expect(manager.translate('Level')).toBe('English Level');
         } finally {
-            PluginManager.parameters = parameters;
-            global.$dataSystem = savedSystem;
+            global.resetRpgMakerGlobals();
         }
     });
 
     test('repeated initialization keeps the first valid default-language dictionary', () => {
-        const savedSystem = global.$dataSystem;
+        global.resetRpgMakerGlobals();
+        const system = global.$dataSystem;
         global.$dataSystem = null;
         try {
             global.loadPlugin();
             const manager = window.$translationManager;
             const loadLanguage = jest.spyOn(manager, 'loadLanguage');
-            global.$dataSystem = savedSystem;
-            DataManager.onLoad(savedSystem);
+            const chineseLoadsBefore = loadLanguage.mock.calls.filter((call) => call[0] === 'zh').length;
+            expect(chineseLoadsBefore).toBe(0);
+            global.$dataSystem = system;
+            DataManager.onLoad(system);
+            const chineseLoadsDuring = loadLanguage.mock.calls.filter((call) => call[0] === 'zh').length;
+            expect(chineseLoadsDuring).toBeGreaterThan(chineseLoadsBefore);
 
-            const chineseLoads = loadLanguage.mock.calls.filter((call) => call[0] === 'zh');
-            expect(chineseLoads.length).toBeGreaterThan(1);
             const chinese = pending.filter((xhr) => xhr.url === 'translations/zh.json');
-            expect(chinese.length).toBeGreaterThan(0);
-            complete(pending.indexOf(chinese[0]), true, { Level: '等級' });
-            for (let i = 1; i < chinese.length; i++) {
-                complete(pending.indexOf(chinese[i]), false);
-            }
-
             expect(chinese).toHaveLength(1);
+            complete(pending.indexOf(chinese[0]), true, { Level: '等級' });
+
             expect(manager._isInitialized).toBe(true);
             expect(manager.getCurrentLanguage()).toBe('zh');
             expect(manager.translate('Level')).toBe('等級');
         } finally {
-            global.$dataSystem = savedSystem;
+            global.resetRpgMakerGlobals();
         }
     });
 });
