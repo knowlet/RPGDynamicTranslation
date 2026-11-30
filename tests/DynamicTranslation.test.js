@@ -10,9 +10,8 @@ describe('DynamicTranslation System', () => {
         // Reload plugin to ensure fresh state
         // jest.resetModules(); // Not supported in Bun and not needed as we use eval
 
-        global.loadPlugin();
-
-        // Mock translation data
+        // Present before loadPlugin: a failed default-language load no longer marks
+        // the manager initialized, so startup needs a dictionary it can accept.
         const mockTranslations = {
             zh: {
                 'Level': '等級',
@@ -31,6 +30,7 @@ describe('DynamicTranslation System', () => {
 
         // Inject mock data into XMLHttpRequest prototype for our mock
         XMLHttpRequest.prototype.mockData = mockTranslations;
+        global.loadPlugin();
     });
 
     describe('Initialization', () => {

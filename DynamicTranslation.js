@@ -97,7 +97,8 @@
         this._languageRequest = null;
         // Null prototype: a language code such as "constructor" must not hit Object.prototype.
         this._pendingLanguageLoads = Object.create(null);
-        this._translations = {}; // key-value 格式的翻譯字典
+        // Null prototype: a language code such as "__proto__" must not change the cache.
+        this._translations = Object.create(null);
         this._originalTexts = {}; // 記錄原文的映射
         this._isInitialized = false;
         this._refreshCallbacks = [];
@@ -114,7 +115,9 @@
             this._detectAvailableLanguages();
         } else {
             this._availableLanguages = [defaultLanguage];
-            this.loadLanguage(defaultLanguage, function () {
+            this.loadLanguage(defaultLanguage, function (success) {
+                // A failed or aborted startup load stays uninitialized so initialize() can retry.
+                if (!success) return;
                 this._isInitialized = true;
                 this._applyTranslations();
             }.bind(this));
@@ -174,7 +177,7 @@
     };
 
     // 載入指定語言的翻譯檔案。同一語言同時只會有一個請求，後來的呼叫者共用它。
-    // 每一次結束（成功、解析失敗、HTTP 錯誤、open/send 拋錯、abort）只會呼叫 finish 一次。
+    // 每一次結束（成功、解析失敗、HTTP 錯誤、open/send/建構拋錯、abort、timeout）只會呼叫 finish 一次。
     TranslationManager.prototype.loadLanguage = function (language, callback) {
         var pending = this._pendingLanguageLoads[language];
         if (pending) {
@@ -184,9 +187,9 @@
 
         var filename = translationPath + language + '.json';
         var callbacks = [callback];
-        var xhr = new XMLHttpRequest();
         var manager = this;
         var settled = false;
+        var xhr;
         this._pendingLanguageLoads[language] = callbacks;
 
         var finish = function (success) {
@@ -205,6 +208,7 @@
         };
 
         try {
+            xhr = new XMLHttpRequest();
             xhr.open('GET', filename);
             xhr.overrideMimeType('application/json');
             xhr.onload = function () {
@@ -239,6 +243,9 @@
                 finish(false);
             };
             xhr.onabort = function () {
+                finish(false);
+            };
+            xhr.ontimeout = function () {
                 finish(false);
             };
             xhr.send();

@@ -25,6 +25,30 @@ describe('asynchronous language selection', () => {
         xhr.onload();
     }
 
+    const hookedGlobals = [
+        'PluginManager', '$dataSystem', 'TextManager', 'SceneManager', 'ConfigManager',
+        'Game_Interpreter', 'Game_Message', 'Window_Message', 'Window_Options',
+        'SoundManager', 'DataManager', 'Scene_Base', 'Window_Command'
+    ];
+
+    function saveRpgMakerGlobals() {
+        const saved = {};
+        hookedGlobals.forEach((name) => {
+            saved[name] = global[name];
+        });
+        saved.TranslationManager = window.TranslationManager;
+        saved.$translationManager = window.$translationManager;
+        return saved;
+    }
+
+    function restoreRpgMakerGlobals(saved) {
+        hookedGlobals.forEach((name) => {
+            global[name] = saved[name];
+        });
+        window.TranslationManager = saved.TranslationManager;
+        window.$translationManager = saved.$translationManager;
+    }
+
     test('the latest uncached selection wins even when responses arrive backwards', () => {
         tm.setLanguage('en');
         tm.setLanguage('ja');
@@ -90,18 +114,6 @@ describe('asynchronous language selection', () => {
         expect(tm._refreshAllWindows).toHaveBeenCalledTimes(1);
     });
 
-    test('reapplying the active language through config invalidates a pending load', () => {
-        window.$translationManager = tm;
-        ConfigManager.applyData({ language: 'en' });
-        ConfigManager.applyData({ language: 'zh' });
-        complete(0, true, { Level: 'Level' });
-        expect(ConfigManager.makeData().language).toBe('zh');
-        expect(tm.getCurrentLanguage()).toBe('zh');
-        expect(tm.translate('Level')).toBe('等級');
-        expect(tm._applyTranslations).not.toHaveBeenCalled();
-        expect(tm._refreshAllWindows).not.toHaveBeenCalled();
-    });
-
     test('a second selection of an uncached language joins the in-flight load', () => {
         tm.setLanguage('en');
         tm.setLanguage('en');
@@ -163,8 +175,26 @@ describe('asynchronous language selection', () => {
 
         tm.loadLanguage('en', (success) => results.push(success));
         expect(pending).toHaveLength(2);
-        complete(1, true, { Level: 'English Level' });
-        expect(results).toEqual([false, false, true]);
+        pending[1].ontimeout();
+        expect(results).toEqual([false, false, false]);
+        expect(tm._pendingLanguageLoads.en).toBeUndefined();
+
+        const RealXHR = XMLHttpRequest;
+        global.XMLHttpRequest = function XMLHttpRequest() {
+            throw new Error('no xhr');
+        };
+        try {
+            tm.loadLanguage('en', (success) => results.push(success));
+        } finally {
+            global.XMLHttpRequest = RealXHR;
+        }
+        expect(results).toEqual([false, false, false, false]);
+        expect(tm._pendingLanguageLoads.en).toBeUndefined();
+
+        tm.loadLanguage('en', (success) => results.push(success));
+        expect(pending).toHaveLength(3);
+        complete(2, true, { Level: 'English Level' });
+        expect(results).toEqual([false, false, false, false, true]);
         expect(tm._translations.en).toEqual({ Level: 'English Level' });
     });
 
@@ -197,7 +227,41 @@ describe('asynchronous language selection', () => {
         }
     });
 
+    test('an aborted startup load can be retried through initialize', () => {
+        const manager = new window.TranslationManager();
+        const apply = jest.spyOn(manager, '_applyTranslations').mockImplementation(() => {});
+        manager.initialize();
+        const startup = pending.filter((xhr) => xhr.url === 'translations/zh.json');
+        expect(startup).toHaveLength(1);
+        startup[0].onabort();
+        expect(manager._isInitialized).toBe(false);
+        expect(manager._translations.zh).toBeUndefined();
+        expect(manager._pendingLanguageLoads.zh).toBeUndefined();
+        expect(apply).not.toHaveBeenCalled();
+
+        manager.initialize();
+        const retry = pending.filter((xhr) => xhr.url === 'translations/zh.json');
+        expect(retry).toHaveLength(2);
+        complete(pending.indexOf(retry[1]), true, { Level: '等級' });
+        expect(manager._isInitialized).toBe(true);
+        expect(manager._translations.zh).toEqual({ Level: '等級' });
+        expect(manager.translate('Level')).toBe('等級');
+        expect(apply).toHaveBeenCalledTimes(1);
+    });
+
+    test('loading __proto__ stores a dictionary without changing the cache prototype', () => {
+        const results = [];
+        tm.loadLanguage('__proto__', (success) => results.push(success));
+        expect(pending).toHaveLength(1);
+        complete(0, true, { Level: 'proto' });
+        expect(results).toEqual([true]);
+        expect(Object.getPrototypeOf(tm._translations)).toBe(null);
+        expect(tm._translations['__proto__']).toEqual({ Level: 'proto' });
+        expect(tm._translations.Level).toBeUndefined();
+    });
+
     test('a saved language applied before auto-detect keeps the shared dictionary', () => {
+        const savedGlobals = saveRpgMakerGlobals();
         global.resetRpgMakerGlobals();
         PluginManager.parameters = () => ({
             'Default Language': 'zh',
@@ -236,11 +300,12 @@ describe('asynchronous language selection', () => {
             expect(pending).toHaveLength(requests);
             expect(manager.translate('Level')).toBe('English Level');
         } finally {
-            global.resetRpgMakerGlobals();
+            restoreRpgMakerGlobals(savedGlobals);
         }
     });
 
     test('repeated initialization keeps the first valid default-language dictionary', () => {
+        const savedGlobals = saveRpgMakerGlobals();
         global.resetRpgMakerGlobals();
         const system = global.$dataSystem;
         global.$dataSystem = null;
@@ -253,7 +318,7 @@ describe('asynchronous language selection', () => {
             global.$dataSystem = system;
             DataManager.onLoad(system);
             const chineseLoadsDuring = loadLanguage.mock.calls.filter((call) => call[0] === 'zh').length;
-            expect(chineseLoadsDuring).toBeGreaterThan(chineseLoadsBefore);
+            expect(chineseLoadsDuring).toBeGreaterThan(1);
 
             const chinese = pending.filter((xhr) => xhr.url === 'translations/zh.json');
             expect(chinese).toHaveLength(1);
@@ -263,7 +328,20 @@ describe('asynchronous language selection', () => {
             expect(manager.getCurrentLanguage()).toBe('zh');
             expect(manager.translate('Level')).toBe('等級');
         } finally {
-            global.resetRpgMakerGlobals();
+            restoreRpgMakerGlobals(savedGlobals);
         }
+    });
+
+    test('reapplying the active language through config invalidates a pending load', () => {
+        window.$translationManager = tm;
+        ConfigManager.applyData({ language: 'en' });
+        ConfigManager.applyData({ language: 'zh' });
+        expect(pending).toHaveLength(1);
+        complete(0, true, { Level: 'Level' });
+        expect(ConfigManager.makeData().language).toBe('zh');
+        expect(tm.getCurrentLanguage()).toBe('zh');
+        expect(tm.translate('Level')).toBe('等級');
+        expect(tm._applyTranslations).not.toHaveBeenCalled();
+        expect(tm._refreshAllWindows).not.toHaveBeenCalled();
     });
 });
