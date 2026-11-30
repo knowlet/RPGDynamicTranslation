@@ -1,6 +1,7 @@
 """Pytest tests for install_plugin.py"""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,80 @@ def _make_plugins_js(tmp_path, plugins_list=None):
     with open(plugins_path, "w", encoding="utf-8") as f:
         f.write(json.dumps(data, ensure_ascii=False, indent=2))
     return plugins_path
+
+
+_TEXT_MANAGER_BASIC_JS = r"""
+const fs = require('fs');
+global.window = global;
+global.XMLHttpRequest = class XMLHttpRequest {
+    open() {}
+    overrideMimeType() {}
+    send() {
+        this.status = 200;
+        this.responseText = fs.readFileSync(process.env.INSTALLED_ZH, 'utf8');
+        if (this.onload) this.onload();
+    }
+};
+global.PluginManager = {
+    parameters: () => ({
+        'Default Language': 'zh',
+        'Translation Path': 'translations/',
+        'Auto Detect Translations': 'false',
+        'Translation Mode': 'simple'
+    })
+};
+global.$dataSystem = {
+    terms: { basic: ['Level'], params: [], commands: [], messages: {} },
+    currencyUnit: 'G'
+};
+global.TextManager = {
+    basic: (id) => global.$dataSystem.terms.basic[id],
+    param: () => '',
+    command: () => '',
+    message: () => '',
+    getter: () => ({ get: () => '' }),
+    currencyUnit: 'G'
+};
+global.SceneManager = { _scene: null };
+global.ConfigManager = { makeData: () => ({}), applyData() {}, language: 'zh' };
+global.Game_Interpreter = class { pluginCommand() {} };
+global.Game_Message = class { add() {} };
+global.Window_Message = class { startMessage() {} };
+global.Window_Options = class {
+    makeCommandList() {}
+    addCommand() {}
+    statusText() {}
+    processOk() {}
+    redrawCurrentItem() {}
+    index() { return 0; }
+    commandSymbol() { return 'language'; }
+};
+global.SoundManager = { playCursor() {} };
+global.DataManager = { onLoad() {} };
+global.Scene_Base = class { create() {} };
+global.Window_Command = class { processOk() {} };
+eval(fs.readFileSync(process.env.PLUGIN_PATH, 'utf8'));
+fs.writeFileSync(process.env.RESULT_PATH, TextManager.basic(0), 'utf8');
+"""
+
+
+def _text_manager_basic(installed_path):
+    """Load the installed dictionary with the plugin and read TextManager.basic(0)."""
+    result_path = Path(installed_path).parent / "text-manager-basic.txt"
+    env = os.environ.copy()
+    env["INSTALLED_ZH"] = str(installed_path)
+    env["PLUGIN_PATH"] = str(PROJECT_ROOT / "DynamicTranslation.js")
+    env["RESULT_PATH"] = str(result_path)
+    completed = subprocess.run(
+        ["node", "-e", _TEXT_MANAGER_BASIC_JS],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return result_path.read_text(encoding="utf-8")
 
 
 def _install_translation_from_file(tmp_path, content, filename):
@@ -274,6 +349,39 @@ class TestInstallTranslation:
     def test_skips_dict_without_string_values(self, tmp_path):
         result = _install_translation_from_file(tmp_path, '{"a": 1, "b": [1, 2]}', "no_strings.json")
         assert result is False
+
+    def test_skips_mixed_dictionary_listed_before_valid_file(self, tmp_path, capsys):
+        """A mixed dictionary must not stop the search before a valid file."""
+        _make_rpg_project(tmp_path)
+        mixed = {"Level": "等級", "version": 1}
+        valid = {"Level": "等級"}
+        (tmp_path / "mixed.json").write_text(
+            json.dumps(mixed, ensure_ascii=False), encoding="utf-8"
+        )
+        valid_path = tmp_path / "valid.json"
+        valid_path.write_text(json.dumps(valid, ensure_ascii=False), encoding="utf-8")
+
+        from install_plugin import install_translation
+
+        real_listdir = os.listdir
+
+        def listdir(path):
+            names = real_listdir(path)
+            if Path(path).resolve() == tmp_path.resolve():
+                first = [name for name in ("mixed.json", "valid.json") if name in names]
+                return first + [name for name in names if name not in first]
+            return names
+
+        with patch("install_plugin.os.listdir", side_effect=listdir):
+            installed = install_translation(str(tmp_path), str(tmp_path / "www"))
+
+        assert installed is True
+        dest = tmp_path / "www" / "translations" / "zh.json"
+        assert dest.read_bytes() == valid_path.read_bytes()
+        assert _text_manager_basic(dest) == "等級"
+        output = capsys.readouterr().out
+        assert "Installed valid.json to translations/zh.json" in output
+        assert "Installed mixed.json" not in output
 
     def test_creates_translations_dir_if_missing(self, tmp_path):
         _install_translation_from_file(tmp_path, '{"x": "y"}', "tr.json")

@@ -118,6 +118,20 @@ def update_plugins_js(target_dir):
     print("plugins.js updated successfully.")
 
 
+def _is_translation_dictionary(data):
+    """Nonempty object whose every value is a string.
+
+    The loader in DynamicTranslation.js caches a file only when it is a
+    non-null, non-array object and every value is a string. Installation
+    keeps the nonempty requirement: an empty object is not a candidate.
+    """
+    return (
+        isinstance(data, dict)
+        and bool(data)
+        and all(isinstance(value, str) for value in data.values())
+    )
+
+
 def install_translation(target_dir, www_dir):
     # translations folder should be relative to where HTML file is located
     # For traditional structure: www/translations/ (HTML is in www/)
@@ -143,12 +157,7 @@ def install_translation(target_dir, www_dir):
             print(f"Warning: failed to read {file_path}: {e}")
             continue
 
-        # Smoke test: check if it's a dict with at least one string value
-        if (
-            isinstance(data, dict)
-            and data
-            and any(isinstance(v, str) for v in data.values())
-        ):
+        if _is_translation_dictionary(data):
             print(f"Found potential translation file: {file}")
 
             dest_path = os.path.join(translations_dir, "zh.json")
