@@ -880,56 +880,17 @@ describe('DynamicTranslation System', () => {
     });
 
     describe('Edge Cases', () => {
-        test('should handle very long translation keys', (done) => {
+        test.each([
+            ['very long translation keys', 'A'.repeat(10000), 'B'.repeat(10000)],
+            ['special characters in translation', 'Test "quotes" & <tags>', '測試 "引號" & <標籤>'],
+            ['unicode characters', '测试 🎮 游戏', 'Test 🎮 Game'],
+        ])('should handle %s', (_name, key, value, done) => {
             const tm = window.$translationManager;
-            const longKey = 'A'.repeat(10000);
-            const longValue = 'B'.repeat(10000);
-            
-            XMLHttpRequest.prototype.mockData = {
-                zh: {
-                    [longKey]: longValue
-                }
-            };
-            
-            tm.loadLanguage('zh', () => {
-                tm.setLanguage('zh');
-                expect(tm.translate(longKey)).toBe(longValue);
-                done();
-            });
-        });
+            XMLHttpRequest.prototype.mockData = { zh: { [key]: value } };
 
-        test('should handle special characters in translation', (done) => {
-            const tm = window.$translationManager;
-            const specialKey = 'Test "quotes" & <tags>';
-            const specialValue = '測試 "引號" & <標籤>';
-            
-            XMLHttpRequest.prototype.mockData = {
-                zh: {
-                    [specialKey]: specialValue
-                }
-            };
-            
             tm.loadLanguage('zh', () => {
                 tm.setLanguage('zh');
-                expect(tm.translate(specialKey)).toBe(specialValue);
-                done();
-            });
-        });
-
-        test('should handle unicode characters', (done) => {
-            const tm = window.$translationManager;
-            const unicodeKey = '测试 🎮 游戏';
-            const unicodeValue = 'Test 🎮 Game';
-            
-            XMLHttpRequest.prototype.mockData = {
-                zh: {
-                    [unicodeKey]: unicodeValue
-                }
-            };
-            
-            tm.loadLanguage('zh', () => {
-                tm.setLanguage('zh');
-                expect(tm.translate(unicodeKey)).toBe(unicodeValue);
+                expect(tm.translate(key)).toBe(value);
                 done();
             });
         });
