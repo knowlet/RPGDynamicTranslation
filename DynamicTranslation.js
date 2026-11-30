@@ -95,6 +95,7 @@
     var TranslationManager = function () {
         this._currentLanguage = defaultLanguage;
         this._languageRequest = null;
+        this._latestLanguageLoad = {};
         this._translations = {}; // key-value 格式的翻譯字典
         this._originalTexts = {}; // 記錄原文的映射
         this._isInitialized = false;
@@ -175,6 +176,11 @@
     TranslationManager.prototype.loadLanguage = function (language, callback) {
         var filename = translationPath + language + '.json';
         var xhr = new XMLHttpRequest();
+        var loadRequest = {};
+        // Only the newest in-flight load of this language may fill its cache.
+        // A load for another language keeps its own token, so a stale file can
+        // still be cached without becoming the active language.
+        this._latestLanguageLoad[language] = loadRequest;
 
         xhr.open('GET', filename);
         xhr.overrideMimeType('application/json');
@@ -182,7 +188,9 @@
             if (xhr.status < 400) {
                 try {
                     var translations = JSON.parse(xhr.responseText);
-                    this._translations[language] = translations;
+                    if (this._latestLanguageLoad[language] === loadRequest) {
+                        this._translations[language] = translations;
+                    }
                     console.log('翻譯載入成功:', language, Object.keys(translations).length, '個項目');
                     console.log('載入的翻譯項目範例:', Object.keys(translations).slice(0, 5));
                     if (callback) callback(true);
@@ -581,7 +589,9 @@
     ConfigManager.applyData = function (config) {
         _ConfigManager_applyData.call(this, config);
         this.language = config.language || 'zh';
-        if ($translationManager && this.language !== $translationManager.getCurrentLanguage()) {
+        // Forward every selection. setLanguage replaces the request token before
+        // returning early when this language is already active.
+        if ($translationManager) {
             $translationManager.setLanguage(this.language);
         }
     };
