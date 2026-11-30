@@ -372,8 +372,9 @@
     };
 
     // 翻譯文字（支援 mtool 工具的 key-value 格式）
+    // 是否翻譯看目前語言有沒有字典。_isInitialized 只決定 initialize() 要不要再試。
     TranslationManager.prototype.translate = function (originalText) {
-        if (!originalText || !this._isInitialized) {
+        if (!originalText) {
             return originalText;
         }
 
@@ -435,10 +436,8 @@
         };
     };
 
-    // 套用翻譯到 TextManager
+    // 套用翻譯到 TextManager。字典在不在由 translate() 判斷。
     TranslationManager.prototype._applyTranslations = function () {
-        if (!this._isInitialized) return;
-
         // 備份原始的 TextManager 方法
         if (!TextManager._originalBasic) {
             TextManager._originalBasic = TextManager.basic;
@@ -656,7 +655,7 @@
     // 覆蓋 Game_Message 的 add 方法來支援翻譯
     var _Game_Message_add = Game_Message.prototype.add;
     Game_Message.prototype.add = function (text) {
-        if (window.$translationManager && window.$translationManager._isInitialized) {
+        if (window.$translationManager) {
             text = window.$translationManager.translate(text);
         }
         _Game_Message_add.call(this, text);
@@ -667,8 +666,8 @@
     Window_Message.prototype.startMessage = function () {
         _Window_Message_startMessage.call(this);
 
-        // 如果翻譯系統已初始化，處理多行文字翻譯
-        if (window.$translationManager && window.$translationManager._isInitialized) {
+        // 有字典時才會換成譯文；沒有字典時 translate() 保留原文。
+        if (window.$translationManager) {
             var originalText = this._textState.text;
 
             // 首先嘗試翻譯完整的多行文字
@@ -729,7 +728,7 @@
 
     // 為 DTextPicture 外掛提供的方法
     TranslationManager.translateIfNeed = function (text, callback) {
-        if (window.$translationManager && window.$translationManager._isInitialized) {
+        if (window.$translationManager) {
             var translatedText = window.$translationManager.translate(text);
             if (callback && typeof callback === 'function') {
                 callback(translatedText);

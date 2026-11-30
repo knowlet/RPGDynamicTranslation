@@ -131,7 +131,20 @@ describe('asynchronous language selection', () => {
 
     test('a throwing callback does not change the result seen by joined callers', () => {
         const seen = [];
+        const joined = [];
         const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const loadLanguage = tm.loadLanguage.bind(tm);
+        let wrapJoined = false;
+        jest.spyOn(tm, 'loadLanguage').mockImplementation(function (language, callback) {
+            if (!wrapJoined) {
+                wrapJoined = true;
+                return loadLanguage(language, callback);
+            }
+            return loadLanguage(language, function (success) {
+                joined.push(success);
+                callback(success);
+            });
+        });
         tm.loadLanguage('en', function (success) {
             seen.push(success);
             throw new Error('callback failed');
@@ -140,6 +153,7 @@ describe('asynchronous language selection', () => {
         expect(pending).toHaveLength(1);
         expect(() => complete(0, true, { Level: 'English Level' })).not.toThrow();
         expect(seen).toEqual([true]);
+        expect(joined).toEqual([true]);
         expect(logged).toHaveBeenCalled();
         expect(tm.getCurrentLanguage()).toBe('en');
         expect(tm.translate('Level')).toBe('English Level');
@@ -327,6 +341,47 @@ describe('asynchronous language selection', () => {
             expect(manager._isInitialized).toBe(true);
             expect(manager.getCurrentLanguage()).toBe('zh');
             expect(manager.translate('Level')).toBe('等級');
+        } finally {
+            restoreRpgMakerGlobals(savedGlobals);
+        }
+    });
+
+    test('a saved English selection translates when the default load fails, in either order', () => {
+        const savedGlobals = saveRpgMakerGlobals();
+        try {
+            ['default load first', 'saved selection first'].forEach((order) => {
+                pending.length = 0;
+                global.resetRpgMakerGlobals();
+                const system = global.$dataSystem;
+                global.$dataSystem = null;
+                global.loadPlugin();
+                const manager = window.$translationManager;
+                global.$dataSystem = system;
+                ConfigManager.applyData({ language: 'en' });
+                DataManager.onLoad(system);
+
+                const zhIndexes = [];
+                let enIndex = -1;
+                pending.forEach((xhr, index) => {
+                    if (xhr.url === 'translations/zh.json') zhIndexes.push(index);
+                    if (xhr.url === 'translations/en.json') enIndex = index;
+                });
+                expect(zhIndexes.length).toBeGreaterThan(0);
+                expect(enIndex).toBeGreaterThanOrEqual(0);
+                const failDefault = () => zhIndexes.forEach((index) => complete(index, false));
+                const succeedSaved = () => complete(enIndex, true, { Level: 'English Level' });
+                if (order === 'default load first') {
+                    failDefault();
+                    succeedSaved();
+                } else {
+                    succeedSaved();
+                    failDefault();
+                }
+
+                expect(manager.getCurrentLanguage()).toBe('en');
+                expect(manager.translate('Level')).toBe('English Level');
+                expect(manager._isInitialized).toBe(false);
+            });
         } finally {
             restoreRpgMakerGlobals(savedGlobals);
         }
