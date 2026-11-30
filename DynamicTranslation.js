@@ -188,6 +188,12 @@
             if (xhr.status < 400) {
                 try {
                     var translations = JSON.parse(xhr.responseText);
+                    if (!translations || typeof translations !== 'object' || Array.isArray(translations) ||
+                        !Object.keys(translations).every(function (key) {
+                            return typeof translations[key] === 'string';
+                        })) {
+                        throw new Error('Translation file must be an object with string values');
+                    }
                     if (this._latestLanguageLoad[language] === loadRequest) {
                         this._translations[language] = translations;
                     }
