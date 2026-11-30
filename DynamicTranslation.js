@@ -95,7 +95,7 @@
     var TranslationManager = function () {
         this._currentLanguage = defaultLanguage;
         this._languageRequest = null;
-        this._latestLanguageLoad = {};
+        this._pendingLanguageLoads = {};
         this._translations = {}; // key-value 格式的翻譯字典
         this._originalTexts = {}; // 記錄原文的映射
         this._isInitialized = false;
@@ -172,15 +172,26 @@
         }.bind(this));
     };
 
-    // 載入指定語言的翻譯檔案
+    // 載入指定語言的翻譯檔案。同一語言同時只會有一個請求，後來的呼叫者共用它。
     TranslationManager.prototype.loadLanguage = function (language, callback) {
+        var pending = this._pendingLanguageLoads[language];
+        if (pending) {
+            pending.push(callback);
+            return;
+        }
+
         var filename = translationPath + language + '.json';
+        var callbacks = [callback];
         var xhr = new XMLHttpRequest();
-        var loadRequest = {};
-        // Only the newest in-flight load of this language may fill its cache.
-        // A load for another language keeps its own token, so a stale file can
-        // still be cached without becoming the active language.
-        this._latestLanguageLoad[language] = loadRequest;
+        var manager = this;
+        this._pendingLanguageLoads[language] = callbacks;
+
+        var finish = function (success) {
+            delete manager._pendingLanguageLoads[language];
+            for (var i = 0; i < callbacks.length; i++) {
+                if (callbacks[i]) callbacks[i](success);
+            }
+        };
 
         xhr.open('GET', filename);
         xhr.overrideMimeType('application/json');
@@ -194,25 +205,24 @@
                         })) {
                         throw new Error('Translation file must be an object with string values');
                     }
-                    if (this._latestLanguageLoad[language] === loadRequest) {
-                        this._translations[language] = translations;
-                    }
+                    manager._translations[language] = translations;
                     console.log('翻譯載入成功:', language, Object.keys(translations).length, '個項目');
                     console.log('載入的翻譯項目範例:', Object.keys(translations).slice(0, 5));
-                    if (callback) callback(true);
+                    // Success means this response's dictionary is the cached one.
+                    finish(manager._translations[language] === translations);
                 } catch (e) {
                     console.error('翻譯檔案解析失敗:', filename, e);
-                    if (callback) callback(false);
+                    finish(false);
                 }
             } else {
                 console.warn('翻譯檔案載入失敗:', filename, '狀態碼:', xhr.status);
-                if (callback) callback(false);
+                finish(false);
             }
-        }.bind(this);
+        };
 
         xhr.onerror = function () {
             console.warn('無法載入翻譯檔案:', filename);
-            if (callback) callback(false);
+            finish(false);
         };
 
         xhr.send();
