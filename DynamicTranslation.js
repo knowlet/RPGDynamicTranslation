@@ -483,8 +483,8 @@
             };
         }
 
-        // 處理貨幣單位
-        if (typeof TextManager.currencyUnit === 'object' && TextManager.currencyUnit.get) {
+        // 系統資料尚未載入時，currencyUnit 的 getter 會丟例外並中斷後面的視窗重整。
+        if ($dataSystem && typeof TextManager.currencyUnit === 'object' && TextManager.currencyUnit.get) {
             var originalCurrencyUnit = $dataSystem ? $dataSystem.currencyUnit : '';
             Object.defineProperty(TextManager, 'currencyUnit', {
                 get: function () {

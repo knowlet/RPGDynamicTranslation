@@ -387,6 +387,32 @@ describe('asynchronous language selection', () => {
         }
     });
 
+    test('a saved language that loads before system data still refreshes once', () => {
+        const savedGlobals = saveRpgMakerGlobals();
+        try {
+            global.resetRpgMakerGlobals();
+            global.$dataSystem = null;
+            Object.defineProperty(TextManager, 'currencyUnit', {
+                configurable: true,
+                get: function () {
+                    return global.$dataSystem.currencyUnit;
+                }
+            });
+            global.loadPlugin();
+            const manager = window.$translationManager;
+            const refresh = jest.fn();
+            manager.onRefresh(refresh);
+            ConfigManager.applyData({ language: 'en' });
+            const english = pending.filter((xhr) => xhr.url === 'translations/en.json');
+            expect(english).toHaveLength(1);
+            complete(pending.indexOf(english[0]), true, { Level: 'English Level' });
+            expect(refresh).toHaveBeenCalledTimes(1);
+            expect(manager.getCurrentLanguage()).toBe('en');
+        } finally {
+            restoreRpgMakerGlobals(savedGlobals);
+        }
+    });
+
     test('reapplying the active language through config invalidates a pending load', () => {
         window.$translationManager = tm;
         ConfigManager.applyData({ language: 'en' });
