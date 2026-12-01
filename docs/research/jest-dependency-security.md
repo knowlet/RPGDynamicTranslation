@@ -95,7 +95,9 @@ npm audit --omit=dev --json
 python -m pytest -q
 ```
 
-The full development audit still exits nonzero because of deepmerge. Production
+The November 5 full development audit exited nonzero because of deepmerge.
+After the advisory was withdrawn, the audit at ff2cb6d found zero
+vulnerabilities and exited 0. Production
 audit exits zero. The regression checks demonstrate two dependency-level
 contracts; they do not establish an attack path through RPG Maker or exercise a
 real game, paid translation provider, user game files, or credentials. Existing
