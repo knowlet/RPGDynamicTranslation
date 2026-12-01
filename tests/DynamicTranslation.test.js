@@ -807,7 +807,8 @@ describe('DynamicTranslation System', () => {
             };
             
             gameMessage.add('Test message');
-            expect(gameMessage._texts).toContain('測試訊息');
+            expect(gameMessage._texts).toEqual(['Test message']);
+            expect(gameMessage.allText()).toBe('測試訊息');
         });
 
         test('should handle uninitialized translation manager', () => {
@@ -821,39 +822,36 @@ describe('DynamicTranslation System', () => {
     });
 
     describe('Window_Message Integration', () => {
-        test('should translate multiline messages', () => {
-            const windowMessage = new Window_Message();
+        test('should prefer the whole message when a line also has a translation', () => {
+            const gameMessage = new Game_Message();
             const tm = window.$translationManager;
-            tm._isInitialized = true;
             tm._currentLanguage = 'zh';
-            tm._translations = {
-                zh: {
-                    'Line 1\nLine 2': '行 1\n行 2'
-                }
-            };
-            
-            windowMessage._textState = { text: 'Line 1\nLine 2' };
-            windowMessage.startMessage();
-            
-            expect(windowMessage._textState.text).toBe('行 1\n行 2');
+            tm._translations.zh = Object.assign(Object.create(null), {
+                'Line1': 'First',
+                'Line1\nLine2': 'Whole'
+            });
+
+            gameMessage.add('Line1');
+            gameMessage.add('Line2');
+
+            expect(gameMessage._texts).toEqual(['Line1', 'Line2']);
+            expect(gameMessage.allText()).toBe('Whole');
         });
 
-        test('should translate line by line when full translation fails', () => {
-            const windowMessage = new Window_Message();
+        test('should translate line by line when the whole message misses', () => {
+            const gameMessage = new Game_Message();
             const tm = window.$translationManager;
-            tm._isInitialized = true;
             tm._currentLanguage = 'zh';
-            tm._translations = {
-                zh: {
-                    'Line 1': '行 1',
-                    'Line 2': '行 2'
-                }
-            };
-            
-            windowMessage._textState = { text: 'Line 1\nLine 2' };
-            windowMessage.startMessage();
-            
-            expect(windowMessage._textState.text).toBe('行 1\n行 2');
+            tm._translations.zh = Object.assign(Object.create(null), {
+                'Line 1': '行 1',
+                'Line 2': '行 2'
+            });
+
+            gameMessage.add('Line 1');
+            gameMessage.add('');
+            gameMessage.add('Line 2');
+
+            expect(gameMessage.allText()).toBe('行 1\n\n行 2');
         });
     });
 

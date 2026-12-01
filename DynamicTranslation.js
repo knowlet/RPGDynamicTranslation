@@ -223,11 +223,15 @@
                             })) {
                             throw new Error('Translation file must be an object with string values');
                         }
-                        manager._translations[language] = translations;
-                        console.log('翻譯載入成功:', language, Object.keys(translations).length, '個項目');
-                        console.log('載入的翻譯項目範例:', Object.keys(translations).slice(0, 5));
+                        var dictionary = Object.create(null);
+                        Object.keys(translations).forEach(function (key) {
+                            dictionary[key] = translations[key];
+                        });
+                        manager._translations[language] = dictionary;
+                        console.log('翻譯載入成功:', language, Object.keys(dictionary).length, '個項目');
+                        console.log('載入的翻譯項目範例:', Object.keys(dictionary).slice(0, 5));
                         // Decided before dispatch. Success means this dictionary is cached.
-                        result = manager._translations[language] === translations;
+                        result = manager._translations[language] === dictionary;
                     } catch (e) {
                         console.error('翻譯檔案解析失敗:', filename, e);
                         result = false;
@@ -248,6 +252,7 @@
             xhr.ontimeout = function () {
                 finish(false);
             };
+            xhr.timeout = 30000;
             xhr.send();
         } catch (e) {
             console.warn('無法載入翻譯檔案:', filename, e);
@@ -406,16 +411,14 @@
         if (this._enableSubstringExtraction && originalText.indexOf('\n') === -1) {
             // 查找包含此文字的完整訊息翻譯
             for (var key in currentTranslations) {
-                if (currentTranslations.hasOwnProperty(key)) {
-                    // 如果原文是某個完整訊息的子字串，嘗試提取對應的翻譯部分
-                    var keyIndex = key.indexOf(originalText);
-                    if (keyIndex !== -1 && key !== originalText) { // 排除已經檢查過的直接匹配
-                        var translatedKey = currentTranslations[key];
-                        // 正確提取對應的翻譯部分，保持相對位置
-                        var translatedPart = this._extractCorrespondingTranslation(originalText, key, translatedKey, keyIndex);
-                        // console.log('子字串翻譯找到:', originalText, '->', translatedPart, '(來自完整訊息)');
-                        return translatedPart;
-                    }
+                // 如果原文是某個完整訊息的子字串，嘗試提取對應的翻譯部分
+                var keyIndex = key.indexOf(originalText);
+                if (keyIndex !== -1 && key !== originalText) { // 排除已經檢查過的直接匹配
+                    var translatedKey = currentTranslations[key];
+                    // 正確提取對應的翻譯部分，保持相對位置
+                    var translatedPart = this._extractCorrespondingTranslation(originalText, key, translatedKey, keyIndex);
+                    // console.log('子字串翻譯找到:', originalText, '->', translatedPart, '(來自完整訊息)');
+                    return translatedPart;
                 }
             }
         }
@@ -652,49 +655,18 @@
     window.TranslationManager = TranslationManager;
     window.$translationManager = new TranslationManager();
 
-    // 覆蓋 Game_Message 的 add 方法來支援翻譯
-    var _Game_Message_add = Game_Message.prototype.add;
-    Game_Message.prototype.add = function (text) {
-        if (window.$translationManager) {
-            text = window.$translationManager.translate(text);
+    // 原文留在佇列。一般訊息和捲動文字都從這裡讀取合併後的原文。
+    var _Game_Message_allText = Game_Message.prototype.allText;
+    Game_Message.prototype.allText = function () {
+        var originalText = _Game_Message_allText.call(this);
+        if (!window.$translationManager) return originalText;
+        var fullTranslation = window.$translationManager.translate(originalText);
+        if (fullTranslation !== originalText) return fullTranslation;
+        var lines = originalText.split('\n');
+        for (var i = 0; i < lines.length; i++) {
+            if (lines[i].trim()) lines[i] = window.$translationManager.translate(lines[i]);
         }
-        _Game_Message_add.call(this, text);
-    };
-
-    // 覆蓋 Window_Message 的 startMessage 方法來支援多行翻譯
-    var _Window_Message_startMessage = Window_Message.prototype.startMessage;
-    Window_Message.prototype.startMessage = function () {
-        _Window_Message_startMessage.call(this);
-
-        // 有字典時才會換成譯文；沒有字典時 translate() 保留原文。
-        if (window.$translationManager) {
-            var originalText = this._textState.text;
-
-            // 首先嘗試翻譯完整的多行文字
-            var fullTranslation = window.$translationManager.translate(originalText);
-
-            // 如果完整翻譯成功，檢查是否包含換行符並正確處理
-            if (fullTranslation !== originalText) {
-                this._textState.text = fullTranslation;
-            } else {
-                // 如果完整翻譯失敗，嘗試按行翻譯（保持向後兼容）
-                var translatedLines = [];
-                var lines = originalText.split('\n');
-
-                for (var i = 0; i < lines.length; i++) {
-                    var line = lines[i];
-                    if (line.trim()) { // 只翻譯非空行
-                        var translatedLine = window.$translationManager.translate(line);
-                        translatedLines.push(translatedLine !== line ? translatedLine : line);
-                    } else {
-                        translatedLines.push(line); // 保留空行
-                    }
-                }
-
-                // 重新組合翻譯後的文字
-                this._textState.text = translatedLines.join('\n');
-            }
-        }
+        return lines.join('\n');
     };
 
     // 為構造函數添加靜態方法

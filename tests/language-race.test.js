@@ -189,6 +189,7 @@ describe('asynchronous language selection', () => {
 
         tm.loadLanguage('en', (success) => results.push(success));
         expect(pending).toHaveLength(2);
+        expect(pending[1].timeout).toBe(30000);
         pending[1].ontimeout();
         expect(results).toEqual([false, false, false]);
         expect(tm._pendingLanguageLoads.en).toBeUndefined();

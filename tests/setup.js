@@ -81,6 +81,7 @@ global.resetRpgMakerGlobals = () => {
 
     global.Game_Message = class {
         add(text) { this._texts = this._texts || []; this._texts.push(text); }
+        allText() { return (this._texts || []).join('\n'); }
     };
 
     global.Window_Message = class {
