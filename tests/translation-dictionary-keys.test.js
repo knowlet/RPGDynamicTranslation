@@ -94,4 +94,19 @@ describe('Translation dictionary property names', () => {
         tm._enableSubstringExtraction = true;
         expect(tm.translate('Inherited')).toBe('Inherited');
     });
+
+    test('SetLanguage __proto__ loads a dictionary instead of Object.prototype', () => {
+        XMLHttpRequest.prototype.send = function () {
+            this.status = 200;
+            this.responseText = '{"Hello":"你好"}';
+            this.onload();
+        };
+        window.$translationManager = tm;
+        new Game_Interpreter().pluginCommand('SetLanguage', ['__proto__']);
+        expect(Object.getPrototypeOf(tm._translations)).toBe(null);
+        expect(Object.prototype.hasOwnProperty.call(tm._translations, '__proto__')).toBe(true);
+        expect(tm.getCurrentLanguage()).toBe('__proto__');
+        expect(tm.translate('Hello')).toBe('你好');
+        expect(tm.translate('toString')).toBe('toString');
+    });
 });

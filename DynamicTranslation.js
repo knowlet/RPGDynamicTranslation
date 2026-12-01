@@ -94,7 +94,7 @@
     // TranslationManager 類別 - 支援 mtool 工具的 key-value 格式
     var TranslationManager = function () {
         this._currentLanguage = defaultLanguage;
-        this._translations = {}; // key-value 格式的翻譯字典
+        this._translations = Object.create(null); // key-value 格式的翻譯字典
         this._originalTexts = {}; // 記錄原文的映射
         this._isInitialized = false;
         this._refreshCallbacks = [];
