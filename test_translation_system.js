@@ -63,8 +63,10 @@
     var testTranslations = function() {
         console.log('=== 翻譯功能測試 ===');
 
-        if (!$translationManager._isInitialized) {
-            console.log('翻譯系統尚未初始化，跳過測試');
+        var status = TranslationManager.getStatus();
+        var currentLanguage = TranslationManager.getCurrentLanguage();
+        if (!status || status.loadedTranslations.indexOf(currentLanguage) === -1) {
+            console.log('目前語言尚未載入翻譯，跳過測試');
             return;
         }
 

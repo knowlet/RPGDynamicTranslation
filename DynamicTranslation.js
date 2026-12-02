@@ -94,7 +94,11 @@
     // TranslationManager 類別 - 支援 mtool 工具的 key-value 格式
     var TranslationManager = function () {
         this._currentLanguage = defaultLanguage;
-        this._translations = {}; // key-value 格式的翻譯字典
+        this._languageRequest = null;
+        // Null prototype: a language code such as "constructor" must not hit Object.prototype.
+        this._pendingLanguageLoads = Object.create(null);
+        // Null prototype: a language code such as "__proto__" must not change the cache.
+        this._translations = Object.create(null);
         this._originalTexts = {}; // 記錄原文的映射
         this._isInitialized = false;
         this._refreshCallbacks = [];
@@ -111,7 +115,9 @@
             this._detectAvailableLanguages();
         } else {
             this._availableLanguages = [defaultLanguage];
-            this.loadLanguage(defaultLanguage, function () {
+            this.loadLanguage(defaultLanguage, function (success) {
+                // A failed or aborted startup load stays uninitialized so initialize() can retry.
+                if (!success) return;
                 this._isInitialized = true;
                 this._applyTranslations();
             }.bind(this));
@@ -170,52 +176,100 @@
         }.bind(this));
     };
 
-    // 載入指定語言的翻譯檔案
+    // 載入指定語言的翻譯檔案。同一語言同時只會有一個請求，後來的呼叫者共用它。
+    // 每一次結束（成功、解析失敗、HTTP 錯誤、open/send/建構拋錯、abort、timeout）只會呼叫 finish 一次。
     TranslationManager.prototype.loadLanguage = function (language, callback) {
+        var pending = this._pendingLanguageLoads[language];
+        if (pending) {
+            pending.push(callback);
+            return;
+        }
+
         var filename = translationPath + language + '.json';
-        var xhr = new XMLHttpRequest();
+        var callbacks = [callback];
+        var manager = this;
+        var settled = false;
+        var xhr;
+        this._pendingLanguageLoads[language] = callbacks;
 
-        xhr.open('GET', filename);
-        xhr.overrideMimeType('application/json');
-        xhr.onload = function () {
-            if (xhr.status < 400) {
+        var finish = function (success) {
+            if (settled) return;
+            settled = true;
+            delete manager._pendingLanguageLoads[language];
+            for (var i = 0; i < callbacks.length; i++) {
+                var notify = callbacks[i];
+                if (!notify) continue;
                 try {
-                    var translations = JSON.parse(xhr.responseText);
-                    if (!translations || typeof translations !== 'object' || Array.isArray(translations) ||
-                        !Object.keys(translations).every(function (key) {
-                            return typeof translations[key] === 'string';
-                        })) {
-                        throw new Error('Translation file must be an object with string values');
-                    }
-                    this._translations[language] = translations;
-                    console.log('翻譯載入成功:', language, Object.keys(translations).length, '個項目');
-                    console.log('載入的翻譯項目範例:', Object.keys(translations).slice(0, 5));
-                    if (callback) callback(true);
-                } catch (e) {
-                    console.error('翻譯檔案解析失敗:', filename, e);
-                    if (callback) callback(false);
+                    notify(success);
+                } catch (callbackError) {
+                    console.error('翻譯載入回呼失敗:', filename, callbackError);
                 }
-            } else {
-                console.warn('翻譯檔案載入失敗:', filename, '狀態碼:', xhr.status);
-                if (callback) callback(false);
             }
-        }.bind(this);
-
-        xhr.onerror = function () {
-            console.warn('無法載入翻譯檔案:', filename);
-            if (callback) callback(false);
         };
 
-        xhr.send();
+        try {
+            xhr = new XMLHttpRequest();
+            xhr.open('GET', filename);
+            xhr.overrideMimeType('application/json');
+            xhr.onload = function () {
+                if (settled) return;
+                var result = false;
+                if (xhr.status < 400) {
+                    try {
+                        var translations = JSON.parse(xhr.responseText);
+                        if (!translations || typeof translations !== 'object' || Array.isArray(translations) ||
+                            !Object.keys(translations).every(function (key) {
+                                return typeof translations[key] === 'string';
+                            })) {
+                            throw new Error('Translation file must be an object with string values');
+                        }
+                        var dictionary = Object.create(null);
+                        Object.keys(translations).forEach(function (key) {
+                            dictionary[key] = translations[key];
+                        });
+                        manager._translations[language] = dictionary;
+                        console.log('翻譯載入成功:', language, Object.keys(dictionary).length, '個項目');
+                        console.log('載入的翻譯項目範例:', Object.keys(dictionary).slice(0, 5));
+                        // Decided before dispatch. Success means this dictionary is cached.
+                        result = manager._translations[language] === dictionary;
+                    } catch (e) {
+                        console.error('翻譯檔案解析失敗:', filename, e);
+                        result = false;
+                    }
+                } else {
+                    console.warn('翻譯檔案載入失敗:', filename, '狀態碼:', xhr.status);
+                    result = false;
+                }
+                finish(result);
+            };
+            xhr.onerror = function () {
+                console.warn('無法載入翻譯檔案:', filename);
+                finish(false);
+            };
+            xhr.onabort = function () {
+                finish(false);
+            };
+            xhr.ontimeout = function () {
+                finish(false);
+            };
+            xhr.timeout = 30000;
+            xhr.send();
+        } catch (e) {
+            console.warn('無法載入翻譯檔案:', filename, e);
+            finish(false);
+        }
     };
 
     // 設定當前語言
     TranslationManager.prototype.setLanguage = function (language) {
+        // Every selection supersedes pending loads, including reselecting the active language.
+        var request = {};
+        this._languageRequest = request;
         if (this._currentLanguage === language) return;
 
         if (!this._translations[language]) {
             this.loadLanguage(language, function (success) {
-                if (success) {
+                if (success && this._languageRequest === request) {
                     this._currentLanguage = language;
                     this._applyTranslations();
                     this._refreshAllWindows();
@@ -323,8 +377,9 @@
     };
 
     // 翻譯文字（支援 mtool 工具的 key-value 格式）
+    // 是否翻譯看目前語言有沒有字典。_isInitialized 只決定 initialize() 要不要再試。
     TranslationManager.prototype.translate = function (originalText) {
-        if (!originalText || !this._isInitialized) {
+        if (!originalText) {
             return originalText;
         }
 
@@ -356,16 +411,14 @@
         if (this._enableSubstringExtraction && originalText.indexOf('\n') === -1) {
             // 查找包含此文字的完整訊息翻譯
             for (var key in currentTranslations) {
-                if (currentTranslations.hasOwnProperty(key)) {
-                    // 如果原文是某個完整訊息的子字串，嘗試提取對應的翻譯部分
-                    var keyIndex = key.indexOf(originalText);
-                    if (keyIndex !== -1 && key !== originalText) { // 排除已經檢查過的直接匹配
-                        var translatedKey = currentTranslations[key];
-                        // 正確提取對應的翻譯部分，保持相對位置
-                        var translatedPart = this._extractCorrespondingTranslation(originalText, key, translatedKey, keyIndex);
-                        // console.log('子字串翻譯找到:', originalText, '->', translatedPart, '(來自完整訊息)');
-                        return translatedPart;
-                    }
+                // 如果原文是某個完整訊息的子字串，嘗試提取對應的翻譯部分
+                var keyIndex = key.indexOf(originalText);
+                if (keyIndex !== -1 && key !== originalText) { // 排除已經檢查過的直接匹配
+                    var translatedKey = currentTranslations[key];
+                    // 正確提取對應的翻譯部分，保持相對位置
+                    var translatedPart = this._extractCorrespondingTranslation(originalText, key, translatedKey, keyIndex);
+                    // console.log('子字串翻譯找到:', originalText, '->', translatedPart, '(來自完整訊息)');
+                    return translatedPart;
                 }
             }
         }
@@ -386,10 +439,8 @@
         };
     };
 
-    // 套用翻譯到 TextManager
+    // 套用翻譯到 TextManager。字典在不在由 translate() 判斷。
     TranslationManager.prototype._applyTranslations = function () {
-        if (!this._isInitialized) return;
-
         // 備份原始的 TextManager 方法
         if (!TextManager._originalBasic) {
             TextManager._originalBasic = TextManager.basic;
@@ -435,8 +486,8 @@
             };
         }
 
-        // 處理貨幣單位
-        if (typeof TextManager.currencyUnit === 'object' && TextManager.currencyUnit.get) {
+        // 系統資料尚未載入時，currencyUnit 的 getter 會丟例外並中斷後面的視窗重整。
+        if ($dataSystem && typeof TextManager.currencyUnit === 'object' && TextManager.currencyUnit.get) {
             var originalCurrencyUnit = $dataSystem ? $dataSystem.currencyUnit : '';
             Object.defineProperty(TextManager, 'currencyUnit', {
                 get: function () {
@@ -602,7 +653,9 @@
     ConfigManager.applyData = function (config) {
         _ConfigManager_applyData.call(this, config);
         this.language = config.language || 'zh';
-        if ($translationManager && this.language !== $translationManager.getCurrentLanguage()) {
+        // Forward every selection. setLanguage replaces the request token before
+        // returning early when this language is already active.
+        if ($translationManager) {
             $translationManager.setLanguage(this.language);
         }
     };
@@ -621,49 +674,18 @@
     window.TranslationManager = TranslationManager;
     window.$translationManager = new TranslationManager();
 
-    // 覆蓋 Game_Message 的 add 方法來支援翻譯
-    var _Game_Message_add = Game_Message.prototype.add;
-    Game_Message.prototype.add = function (text) {
-        if (window.$translationManager && window.$translationManager._isInitialized) {
-            text = window.$translationManager.translate(text);
+    // 原文留在佇列。一般訊息和捲動文字都從這裡讀取合併後的原文。
+    var _Game_Message_allText = Game_Message.prototype.allText;
+    Game_Message.prototype.allText = function () {
+        var originalText = _Game_Message_allText.call(this);
+        if (!window.$translationManager) return originalText;
+        var fullTranslation = window.$translationManager.translate(originalText);
+        if (fullTranslation !== originalText) return fullTranslation;
+        var lines = originalText.split('\n');
+        for (var i = 0; i < lines.length; i++) {
+            if (lines[i].trim()) lines[i] = window.$translationManager.translate(lines[i]);
         }
-        _Game_Message_add.call(this, text);
-    };
-
-    // 覆蓋 Window_Message 的 startMessage 方法來支援多行翻譯
-    var _Window_Message_startMessage = Window_Message.prototype.startMessage;
-    Window_Message.prototype.startMessage = function () {
-        _Window_Message_startMessage.call(this);
-
-        // 如果翻譯系統已初始化，處理多行文字翻譯
-        if (window.$translationManager && window.$translationManager._isInitialized) {
-            var originalText = this._textState.text;
-
-            // 首先嘗試翻譯完整的多行文字
-            var fullTranslation = window.$translationManager.translate(originalText);
-
-            // 如果完整翻譯成功，檢查是否包含換行符並正確處理
-            if (fullTranslation !== originalText) {
-                this._textState.text = fullTranslation;
-            } else {
-                // 如果完整翻譯失敗，嘗試按行翻譯（保持向後兼容）
-                var translatedLines = [];
-                var lines = originalText.split('\n');
-
-                for (var i = 0; i < lines.length; i++) {
-                    var line = lines[i];
-                    if (line.trim()) { // 只翻譯非空行
-                        var translatedLine = window.$translationManager.translate(line);
-                        translatedLines.push(translatedLine !== line ? translatedLine : line);
-                    } else {
-                        translatedLines.push(line); // 保留空行
-                    }
-                }
-
-                // 重新組合翻譯後的文字
-                this._textState.text = translatedLines.join('\n');
-            }
-        }
+        return lines.join('\n');
     };
 
     // 為構造函數添加靜態方法
@@ -697,7 +719,7 @@
 
     // 為 DTextPicture 外掛提供的方法
     TranslationManager.translateIfNeed = function (text, callback) {
-        if (window.$translationManager && window.$translationManager._isInitialized) {
+        if (window.$translationManager) {
             var translatedText = window.$translationManager.translate(text);
             if (callback && typeof callback === 'function') {
                 callback(translatedText);

@@ -42,6 +42,19 @@ describe('translation file schema', () => {
             const callback = load(value);
             expect(callback.mock.calls).toEqual([[true]]);
             expect(window.$translationManager._translations.zh).toEqual(value);
+            expect(Object.getPrototypeOf(window.$translationManager._translations.zh)).toBe(null);
         }
     );
+
+    test('inherited names are not dictionary entries', () => {
+        const manager = window.$translationManager;
+        manager._enableSubstringExtraction = true;
+        const callback = load({ Level: '等級', hasOwnProperty: 'own label' });
+        expect(callback.mock.calls).toEqual([[true]]);
+        manager._currentLanguage = 'zh';
+        expect(manager.translate('hasOwnProperty')).toBe('own label');
+        expect(manager.translate('constructor')).toBe('constructor');
+        expect(manager.translate(' constructor ')).toBe(' constructor ');
+        expect(manager.translate('zzzz')).toBe('zzzz');
+    });
 });
