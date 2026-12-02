@@ -18,6 +18,16 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from install_plugin import (  # noqa: E402
+    PLUGIN_CONFIG,
+    _embed_json_in_javascript,
+    copy_plugin_file,
+    get_paths,
+    install_translation,
+    main,
+    update_plugins_js,
+)
+
 
 def _make_rpg_project(tmp_path, with_js=True, with_plugins=True):
     """Create a minimal RPG Maker project structure under tmp_path."""
@@ -149,8 +159,6 @@ def _install_translation_from_file(tmp_path, content, filename):
     """Create project, write file, run install_translation, return result."""
     _make_rpg_project(tmp_path)
     (tmp_path / filename).write_text(content, encoding="utf-8")
-    from install_plugin import install_translation
-
     # For traditional structure, www_dir is tmp_path / "www"
     www_dir = tmp_path / "www"
     return install_translation(str(tmp_path), str(www_dir))
@@ -162,8 +170,6 @@ class TestGetPaths:
     def test_valid_project_directory(self, tmp_path):
         _make_rpg_project(tmp_path)
         with patch("sys.argv", ["install_plugin.py", str(tmp_path)]):
-            from install_plugin import get_paths
-
             target_dir, www_dir, script_dir = get_paths()
             assert Path(target_dir) == tmp_path.resolve()
             assert Path(www_dir) == (tmp_path / "www").resolve()
@@ -174,16 +180,12 @@ class TestGetPaths:
         with patch("sys.argv", ["install_plugin.py"]), patch(
             "os.getcwd", return_value=str(tmp_path)
         ):
-            from install_plugin import get_paths
-
             target_dir, _, _ = get_paths()
             assert Path(target_dir) == tmp_path.resolve()
 
     def test_invalid_target_directory_exits(self, tmp_path):
         bad_dir = tmp_path / "nonexistent"
         with patch("sys.argv", ["install_plugin.py", str(bad_dir)]):
-            from install_plugin import get_paths
-
             with pytest.raises(SystemExit):
                 get_paths()
 
@@ -191,8 +193,6 @@ class TestGetPaths:
         """Directory with neither www/js/ nor js/ structure should exit."""
         tmp_path.mkdir(exist_ok=True)
         with patch("sys.argv", ["install_plugin.py", str(tmp_path)]):
-            from install_plugin import get_paths
-
             with pytest.raises(SystemExit) as exc_info:
                 get_paths()
             assert "Expected RPG Maker project" in str(exc_info.value)
@@ -201,8 +201,6 @@ class TestGetPaths:
         """Exported/flat structure (js/ directly) should work."""
         (tmp_path / "js").mkdir(parents=True)
         with patch("sys.argv", ["install_plugin.py", str(tmp_path)]):
-            from install_plugin import get_paths
-
             target_dir, www_dir, script_dir = get_paths()
             assert Path(target_dir) == tmp_path.resolve()
             assert Path(www_dir) == tmp_path.resolve()  # www_dir = target_path for exported structure
@@ -211,8 +209,6 @@ class TestGetPaths:
         """Traditional structure with www but no js should still work (with warning)."""
         (tmp_path / "www" / "js").mkdir(parents=True)
         with patch("sys.argv", ["install_plugin.py", str(tmp_path)]):
-            from install_plugin import get_paths
-
             target_dir, www_dir, script_dir = get_paths()
             assert Path(target_dir) == tmp_path.resolve()
             assert Path(www_dir) == (tmp_path / "www").resolve()
@@ -222,8 +218,6 @@ class TestGetPaths:
         unicode_dir = tmp_path / "被囚禁的玛丽公主和淫乱的魔物城（囚われのマリー姫と淫堕の魔物城）"
         unicode_dir.mkdir()
         with patch("sys.argv", ["install_plugin.py", str(unicode_dir)]):
-            from install_plugin import get_paths
-
             with pytest.raises(SystemExit) as exc_info:
                 get_paths()
         msg = str(exc_info.value)
@@ -237,8 +231,6 @@ class TestGetPaths:
         unicode_dir.mkdir()
         _make_rpg_project(unicode_dir)
         with patch("sys.argv", ["install_plugin.py", str(unicode_dir)]):
-            from install_plugin import get_paths
-
             target_dir, www_dir, script_dir = get_paths()
             assert Path(target_dir) == unicode_dir.resolve()
             assert (Path(www_dir) / "js" / "plugins").exists()
@@ -254,8 +246,6 @@ class TestCopyPluginFile:
         if not plugin_src.exists():
             pytest.skip("DynamicTranslation.js not found in project")
 
-        from install_plugin import copy_plugin_file
-
         copy_plugin_file(str(script_dir), str(tmp_path / "www"))
         dest = tmp_path / "www" / "js" / "plugins" / "DynamicTranslation.js"
         assert dest.exists()
@@ -267,8 +257,6 @@ class TestCopyPluginFile:
         plugin_src = PROJECT_ROOT / "DynamicTranslation.js"
         if not plugin_src.exists():
             pytest.skip("DynamicTranslation.js not found")
-
-        from install_plugin import copy_plugin_file
 
         copy_plugin_file(str(PROJECT_ROOT), str(tmp_path / "www"))
         # Should create plugins directory and copy file
@@ -285,8 +273,6 @@ class TestCopyPluginFile:
         plugin_src = PROJECT_ROOT / "DynamicTranslation.js"
         if not plugin_src.exists():
             pytest.skip("DynamicTranslation.js not found")
-
-        from install_plugin import copy_plugin_file
 
         # For exported structure, target_dir is the project root
         copy_plugin_file(str(PROJECT_ROOT), str(tmp_path))
@@ -306,8 +292,6 @@ class TestUpdatePluginsJs:
             encoding="utf-8",
         )
         with patch("sys.argv", ["install_plugin.py", str(tmp_path)]):
-            from install_plugin import update_plugins_js
-
             update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_text(encoding="utf-8")
         assert content.startswith("var $plugins = ")
@@ -323,8 +307,6 @@ class TestUpdatePluginsJs:
             "var $plugins = " + plugins_path.read_text(encoding="utf-8") + ";\n",
             encoding="utf-8",
         )
-        from install_plugin import update_plugins_js
-
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_text(encoding="utf-8")
         assert content.startswith("var $plugins = ")
@@ -341,8 +323,6 @@ class TestUpdatePluginsJs:
             encoding="utf-8",
         )
         original_content = plugins_path.read_text()
-
-        from install_plugin import update_plugins_js
 
         update_plugins_js(str(tmp_path / "www"))
         new_content = plugins_path.read_text()
@@ -362,8 +342,6 @@ class TestUpdatePluginsJs:
         content = "var $plugins = " + json.dumps(existing, indent=indent) + ";\n"
         plugins_path.write_text(content, encoding="utf-8")
 
-        from install_plugin import update_plugins_js
-
         update_plugins_js(str(tmp_path / "www"))
 
         # Existing status, user parameters and formatting must stay untouched.
@@ -380,8 +358,6 @@ class TestUpdatePluginsJs:
             "var $plugins = " + plugins_path.read_text(encoding="utf-8") + ";\n",
             encoding="utf-8",
         )
-
-        from install_plugin import update_plugins_js
 
         update_plugins_js(str(tmp_path / "www"))
         first_install = plugins_path.read_text(encoding="utf-8")
@@ -401,8 +377,6 @@ class TestUpdatePluginsJs:
         if plugins_js.exists():
             plugins_js.unlink()
 
-        from install_plugin import update_plugins_js
-
         update_plugins_js(str(tmp_path / "www"))
         out = capsys.readouterr().out
         assert "Warning" in out
@@ -418,8 +392,6 @@ class TestUpdatePluginsJs:
         plugins_path = _make_plugins_js(tmp_path)
         prefix = "// Generated by RPG Maker.\nvar $plugins =\n"
         plugins_path.write_text(prefix + "[]" + suffix, encoding="utf-8")
-
-        from install_plugin import PLUGIN_CONFIG, update_plugins_js
 
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_text(encoding="utf-8")
@@ -439,8 +411,6 @@ class TestUpdatePluginsJs:
         prefix = comment + "var $plugins = "
         plugins_path.write_text(prefix + "[];\n", encoding="utf-8")
 
-        from install_plugin import update_plugins_js
-
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_text(encoding="utf-8")
         assert content.startswith(prefix)
@@ -457,8 +427,6 @@ class TestUpdatePluginsJs:
             encoding="utf-8",
         )
 
-        from install_plugin import update_plugins_js
-
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_text(encoding="utf-8")
         entries, _ = json.JSONDecoder().raw_decode(content, len(prefix))
@@ -470,8 +438,6 @@ class TestUpdatePluginsJs:
         plugins_path = _make_plugins_js(tmp_path)
         content = r'var $plugins = [{"name":"Dynamic\u0054ranslation","status":false}];'
         plugins_path.write_text(content, encoding="utf-8")
-
-        from install_plugin import update_plugins_js
 
         update_plugins_js(str(tmp_path / "www"))
         assert plugins_path.read_text(encoding="utf-8") == content
@@ -493,8 +459,6 @@ class TestUpdatePluginsJs:
         _make_rpg_project(tmp_path)
         plugins_path = _make_plugins_js(tmp_path)
         plugins_path.write_text(content, encoding="utf-8")
-
-        from install_plugin import update_plugins_js
 
         assert update_plugins_js(str(tmp_path / "www")) is False
         assert plugins_path.read_text(encoding="utf-8") == content
@@ -569,8 +533,6 @@ class TestUpdatePluginsJs:
         assert entries == [config]
 
     def test_embed_json_escapes_both_line_separators_in_strings(self):
-        from install_plugin import _embed_json_in_javascript
-
         value = {
             "line\u2028": "paragraph\u2029",
             "nested": ["both\u2028\u2029"],
@@ -594,8 +556,6 @@ class TestUpdatePluginsJs:
         prefix = f"// hidden{character}var $plugins = "
         plugins_path.write_text(prefix + "[]", encoding="utf-8")
 
-        from install_plugin import update_plugins_js
-
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_text(encoding="utf-8")
         assert content.startswith(prefix)
@@ -618,8 +578,6 @@ class TestUpdatePluginsJs:
         content = f"var $plugins = [] // end{character}injected();\n"
         plugins_path.write_text(content, encoding="utf-8")
 
-        from install_plugin import update_plugins_js
-
         assert update_plugins_js(str(tmp_path / "www")) is False
         assert plugins_path.read_text(encoding="utf-8") == content
         assert "Error:" in capsys.readouterr().out
@@ -637,8 +595,6 @@ class TestUpdatePluginsJs:
         suffix = f"; // end{character}injected();\n"
         plugins_path.write_text("var $plugins = []" + suffix, encoding="utf-8")
 
-        from install_plugin import update_plugins_js
-
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_text(encoding="utf-8")
         assert content.endswith(suffix)
@@ -655,8 +611,6 @@ class TestUpdatePluginsJs:
         suffix = ";\r\n// [optional]\r\n"
         plugins_path.write_bytes((prefix + "[]" + suffix).encode("utf-8"))
 
-        from install_plugin import update_plugins_js
-
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_bytes().decode("utf-8")
         assert content.startswith(prefix)
@@ -671,8 +625,6 @@ class TestUpdatePluginsJs:
             'var $plugins =\r\n[\r\n{"name":"Other","status":true}\r\n];\r\n'
         )
         plugins_path.write_bytes(original.encode("utf-8"))
-
-        from install_plugin import update_plugins_js
 
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_bytes().decode("utf-8")
@@ -698,8 +650,6 @@ class TestUpdatePluginsJs:
         _make_rpg_project(tmp_path)
         plugins_path = _make_plugins_js(tmp_path)
         plugins_path.write_text(content, encoding="utf-8")
-
-        from install_plugin import update_plugins_js
 
         assert update_plugins_js(str(tmp_path / "www")) is False
         assert plugins_path.read_text(encoding="utf-8") == content
@@ -762,8 +712,6 @@ class TestUpdatePluginsJs:
         plugins_path = _make_plugins_js(tmp_path)
         plugins_path.write_text(content, encoding="utf-8")
 
-        from install_plugin import update_plugins_js
-
         assert update_plugins_js(str(tmp_path / "www")) is False
         assert plugins_path.read_text(encoding="utf-8") == content
         assert "DynamicTranslation" not in plugins_path.read_text(encoding="utf-8")
@@ -783,8 +731,6 @@ class TestUpdatePluginsJs:
             encoding="utf-8",
         )
 
-        from install_plugin import update_plugins_js
-
         assert update_plugins_js(str(tmp_path / "www")) is not False
         content = plugins_path.read_text(encoding="utf-8")
         assert content.endswith(tail)
@@ -798,8 +744,6 @@ class TestUpdatePluginsJs:
         plugins_path = _make_plugins_js(tmp_path)
         original = 'var $plugins =\r[\r{"name":"Other","status":true}\r];\r'
         plugins_path.write_bytes(original.encode("utf-8"))
-
-        from install_plugin import update_plugins_js
 
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_bytes()
@@ -819,8 +763,6 @@ class TestUpdatePluginsJs:
         )
         plugins_path.write_bytes(original.encode("utf-8"))
 
-        from install_plugin import update_plugins_js
-
         assert update_plugins_js(str(tmp_path / "www")) is False
         assert plugins_path.read_bytes() == original.encode("utf-8")
         assert "Error:" in capsys.readouterr().out
@@ -834,8 +776,6 @@ class TestUpdatePluginsJs:
         original = "var" + character + "$plugins = [];\n"
         plugins_path.write_bytes(original.encode("utf-8"))
 
-        from install_plugin import update_plugins_js
-
         assert update_plugins_js(str(tmp_path / "www")) is False
         assert plugins_path.read_bytes() == original.encode("utf-8")
         assert "Error:" in capsys.readouterr().out
@@ -847,8 +787,6 @@ class TestUpdatePluginsJs:
         _make_rpg_project(tmp_path)
         plugins_path = _make_plugins_js(tmp_path)
         plugins_path.write_bytes(("var" + character + "$plugins = [];\n").encode("utf-8"))
-
-        from install_plugin import update_plugins_js
 
         update_plugins_js(str(tmp_path / "www"))
         content = plugins_path.read_bytes().decode("utf-8")
@@ -986,8 +924,6 @@ class TestInstallTranslation:
         (tmp_path / "js" / "plugins").mkdir(parents=True)
         (tmp_path / "zh.json").write_text('{"key": "value"}', encoding="utf-8")
         
-        from install_plugin import install_translation
-        
         # For exported structure, www_dir == target_dir
         install_translation(str(tmp_path), str(tmp_path))
         
@@ -1001,8 +937,6 @@ class TestPluginConfig:
     """Tests for PLUGIN_CONFIG constant."""
 
     def test_plugin_config_structure(self):
-        from install_plugin import PLUGIN_CONFIG
-
         assert PLUGIN_CONFIG["name"] == "DynamicTranslation"
         assert PLUGIN_CONFIG["status"] is True
         assert "parameters" in PLUGIN_CONFIG
@@ -1020,8 +954,6 @@ class TestMain:
             pytest.skip("DynamicTranslation.js not found")
 
         with patch("sys.argv", ["install_plugin.py", str(tmp_path)]):
-            from install_plugin import main
-
             main()
 
         out = capsys.readouterr().out.lower()
