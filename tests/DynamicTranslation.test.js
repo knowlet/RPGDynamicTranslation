@@ -10,9 +10,8 @@ describe('DynamicTranslation System', () => {
         // Reload plugin to ensure fresh state
         // jest.resetModules(); // Not supported in Bun and not needed as we use eval
 
-        global.loadPlugin();
-
-        // Mock translation data
+        // Present before loadPlugin: a failed default-language load no longer marks
+        // the manager initialized, so startup needs a dictionary it can accept.
         const mockTranslations = {
             zh: {
                 'Level': '等級',
@@ -31,6 +30,7 @@ describe('DynamicTranslation System', () => {
 
         // Inject mock data into XMLHttpRequest prototype for our mock
         XMLHttpRequest.prototype.mockData = mockTranslations;
+        global.loadPlugin();
     });
 
     describe('Initialization', () => {
@@ -807,7 +807,8 @@ describe('DynamicTranslation System', () => {
             };
             
             gameMessage.add('Test message');
-            expect(gameMessage._texts).toContain('測試訊息');
+            expect(gameMessage._texts).toEqual(['Test message']);
+            expect(gameMessage.allText()).toBe('測試訊息');
         });
 
         test('should handle uninitialized translation manager', () => {
@@ -821,39 +822,36 @@ describe('DynamicTranslation System', () => {
     });
 
     describe('Window_Message Integration', () => {
-        test('should translate multiline messages', () => {
-            const windowMessage = new Window_Message();
+        test('should prefer the whole message when a line also has a translation', () => {
+            const gameMessage = new Game_Message();
             const tm = window.$translationManager;
-            tm._isInitialized = true;
             tm._currentLanguage = 'zh';
-            tm._translations = {
-                zh: {
-                    'Line 1\nLine 2': '行 1\n行 2'
-                }
-            };
-            
-            windowMessage._textState = { text: 'Line 1\nLine 2' };
-            windowMessage.startMessage();
-            
-            expect(windowMessage._textState.text).toBe('行 1\n行 2');
+            tm._translations.zh = Object.assign(Object.create(null), {
+                'Line1': 'First',
+                'Line1\nLine2': 'Whole'
+            });
+
+            gameMessage.add('Line1');
+            gameMessage.add('Line2');
+
+            expect(gameMessage._texts).toEqual(['Line1', 'Line2']);
+            expect(gameMessage.allText()).toBe('Whole');
         });
 
-        test('should translate line by line when full translation fails', () => {
-            const windowMessage = new Window_Message();
+        test('should translate line by line when the whole message misses', () => {
+            const gameMessage = new Game_Message();
             const tm = window.$translationManager;
-            tm._isInitialized = true;
             tm._currentLanguage = 'zh';
-            tm._translations = {
-                zh: {
-                    'Line 1': '行 1',
-                    'Line 2': '行 2'
-                }
-            };
-            
-            windowMessage._textState = { text: 'Line 1\nLine 2' };
-            windowMessage.startMessage();
-            
-            expect(windowMessage._textState.text).toBe('行 1\n行 2');
+            tm._translations.zh = Object.assign(Object.create(null), {
+                'Line 1': '行 1',
+                'Line 2': '行 2'
+            });
+
+            gameMessage.add('Line 1');
+            gameMessage.add('');
+            gameMessage.add('Line 2');
+
+            expect(gameMessage.allText()).toBe('行 1\n\n行 2');
         });
     });
 
@@ -880,56 +878,17 @@ describe('DynamicTranslation System', () => {
     });
 
     describe('Edge Cases', () => {
-        test('should handle very long translation keys', (done) => {
+        test.each([
+            ['very long translation keys', 'A'.repeat(10000), 'B'.repeat(10000)],
+            ['special characters in translation', 'Test "quotes" & <tags>', '測試 "引號" & <標籤>'],
+            ['unicode characters', '测试 🎮 游戏', 'Test 🎮 Game'],
+        ])('should handle %s', (_name, key, value, done) => {
             const tm = window.$translationManager;
-            const longKey = 'A'.repeat(10000);
-            const longValue = 'B'.repeat(10000);
-            
-            XMLHttpRequest.prototype.mockData = {
-                zh: {
-                    [longKey]: longValue
-                }
-            };
-            
-            tm.loadLanguage('zh', () => {
-                tm.setLanguage('zh');
-                expect(tm.translate(longKey)).toBe(longValue);
-                done();
-            });
-        });
+            XMLHttpRequest.prototype.mockData = { zh: { [key]: value } };
 
-        test('should handle special characters in translation', (done) => {
-            const tm = window.$translationManager;
-            const specialKey = 'Test "quotes" & <tags>';
-            const specialValue = '測試 "引號" & <標籤>';
-            
-            XMLHttpRequest.prototype.mockData = {
-                zh: {
-                    [specialKey]: specialValue
-                }
-            };
-            
             tm.loadLanguage('zh', () => {
                 tm.setLanguage('zh');
-                expect(tm.translate(specialKey)).toBe(specialValue);
-                done();
-            });
-        });
-
-        test('should handle unicode characters', (done) => {
-            const tm = window.$translationManager;
-            const unicodeKey = '测试 🎮 游戏';
-            const unicodeValue = 'Test 🎮 Game';
-            
-            XMLHttpRequest.prototype.mockData = {
-                zh: {
-                    [unicodeKey]: unicodeValue
-                }
-            };
-            
-            tm.loadLanguage('zh', () => {
-                tm.setLanguage('zh');
-                expect(tm.translate(unicodeKey)).toBe(unicodeValue);
+                expect(tm.translate(key)).toBe(value);
                 done();
             });
         });

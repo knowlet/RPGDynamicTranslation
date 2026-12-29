@@ -9,6 +9,7 @@ describe('Translation dictionary property names', () => {
         jest.spyOn(console, 'warn').mockImplementation(() => {});
         jest.spyOn(Math, 'random').mockReturnValue(0);
         originalSend = XMLHttpRequest.prototype.send;
+        global.resetRpgMakerGlobals();
         global.loadPlugin();
         tm = new window.TranslationManager();
         tm._isInitialized = true;
@@ -108,5 +109,64 @@ describe('Translation dictionary property names', () => {
         expect(tm.getCurrentLanguage()).toBe('__proto__');
         expect(tm.translate('Hello')).toBe('你好');
         expect(tm.translate('toString')).toBe('toString');
+    });
+
+    test.each(inheritedNames)('SetLanguage %s loads and displays the actual selected language', (name) => {
+        const request = jest.fn(function () {
+            this.status = 200;
+            this.responseText = '{"Hello":"已載入"}';
+            this.onload();
+        });
+        XMLHttpRequest.prototype.send = request;
+        window.$translationManager = tm;
+        new Game_Interpreter().pluginCommand('SetLanguage', [name]);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(tm.getCurrentLanguage()).toBe(name);
+        expect(tm.translate('Hello')).toBe('已載入');
+        expect(tm.translate('toString')).toBe('toString');
+        expect(new Window_Options().statusText(0)).toBe(name.toUpperCase());
+    });
+
+    test.each(inheritedNames)('an inherited cached language %s cannot skip the actual load', (name) => {
+        const inherited = Object.create(null);
+        inherited[name] = { Hello: '錯誤的繼承翻譯' };
+        Object.setPrototypeOf(tm._translations, inherited);
+        const request = jest.fn(function () {
+            this.status = 200;
+            this.responseText = '{"Hello":"真正的翻譯"}';
+            this.onload();
+        });
+        XMLHttpRequest.prototype.send = request;
+        window.$translationManager = tm;
+        new Game_Interpreter().pluginCommand('SetLanguage', [name]);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(Object.prototype.hasOwnProperty.call(tm._translations, name)).toBe(true);
+        expect(tm.getCurrentLanguage()).toBe(name);
+        expect(tm.translate('Hello')).toBe('真正的翻譯');
+    });
+
+    test('translate ignores inherited current-language dictionary when no own dictionary exists', () => {
+        Object.setPrototypeOf(tm._translations, { zh: { Hello: '錯誤的繼承翻譯' } });
+        expect(tm.translate('Hello')).toBe('Hello');
+        expect(tm.translate('  Hello  ')).toBe('  Hello  ');
+    });
+
+    test('late inherited-name response cannot replace the newest selection', () => {
+        const requests = [];
+        XMLHttpRequest.prototype.send = function () { requests.push(this); };
+        window.$translationManager = tm;
+        const interpreter = new Game_Interpreter();
+        interpreter.pluginCommand('SetLanguage', ['constructor']);
+        interpreter.pluginCommand('SetLanguage', ['en']);
+        expect(requests).toHaveLength(2);
+        requests[1].status = 200;
+        requests[1].responseText = '{"Hello":"English"}';
+        requests[1].onload();
+        requests[0].status = 200;
+        requests[0].responseText = '{"Hello":"晚到的譯文"}';
+        requests[0].onload();
+        expect(tm.getCurrentLanguage()).toBe('en');
+        expect(tm.translate('Hello')).toBe('English');
+        expect(new Window_Options().statusText(0)).toBe('English');
     });
 });
